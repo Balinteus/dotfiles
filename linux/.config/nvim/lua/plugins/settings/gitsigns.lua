@@ -22,12 +22,17 @@ return {
 
 				-- Actions
 				map('n', '<leader>hp', gitsigns.preview_hunk)
+
 				map('n', '<leader>hr', gitsigns.reset_hunk)
 				map('n', '<leader>hR', gitsigns.reset_buffer)
 
+				map('n', '<leader>ha', gitsigns.stage_hunk)
+				map('n', '<leader>hua', gitsigns.undo_stage_hunk)
+				map('n', '<leader>hA', gitsigns.stage_buffer)
+
 				-- Navigation
-				map({'n', 'v'}, ']h', function() gitsigns.nav_hunk('next') end)
-				map({'n', 'v'}, '[h', function() gitsigns.nav_hunk('prev') end)
+				map({'n', 'v'}, '<leader>hj', function() gitsigns.nav_hunk('next') end)
+				map({'n', 'v'}, '<leader>hk', function() gitsigns.nav_hunk('prev') end)
 			end,
 		}
 	}
