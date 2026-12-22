@@ -1,0 +1,93 @@
+#!/bin/bash
+# Log into ncore.pro to keep the account active. Run daily by ncore-autologin.timer,
+# but only logs in when the last successful login is older than MAX_AGE_DAYS.
+# Failures are retried the next day. Success and failure are logged to the journal
+# and shown as a desktop notification when a display is available.
+#
+# Credentials are stored encrypted with systemd-creds (TPM2 + host key) in
+# ~/.local/state/ncore-autologin/ncore.cred, outside of the dotfiles repo.
+# They only decrypt on this machine, as this user (re-run --setup on new hardware).
+#
+# Setup:
+#   stow -d ~/.dotfiles/linux/.local -t ~/.local/bin bin    # link this script
+#   ncore-autologin --setup                                  # enter and encrypt credentials
+#   systemctl --user link ~/.dotfiles/linux/.config/systemd/user/ncore-autologin.service
+#   systemctl --user enable --now ~/.dotfiles/linux/.config/systemd/user/ncore-autologin.timer
+#   ncore-autologin --force                                  # first login, now
+#
+# Optional: run the timer even while logged out
+#   loginctl enable-linger $USER
+#
+# Check on it:
+#   journalctl --user -u ncore-autologin -n 5
+#   systemctl --user list-timers ncore-autologin.timer
+#   ls -l ~/.local/state/ncore-autologin/last-success
+set -euo pipefail
+
+URL="https://ncore.pro/login.php"
+UA="Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+CRED_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ncore-autologin"
+CRED_FILE="$CRED_DIR/ncore.cred"
+STAMP="$CRED_DIR/last-success"
+MAX_AGE_DAYS=25
+
+notify() {
+  if command -v notify-send >/dev/null && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    notify-send -u "$1" "ncore-autologin" "$2" || true
+  fi
+}
+
+fail() {
+  echo "ERROR: $*" >&2
+  notify critical "$*"
+  exit 1
+}
+
+if [ "${1:-}" = "--setup" ]; then
+  read -rp "ncore username: " user
+  read -rsp "ncore password: " pass; echo
+  mkdir -p -m 700 "$CRED_DIR"
+  printf '%s\n%s' "$user" "$pass" \
+    | systemd-creds encrypt --user --name=ncore - "$CRED_FILE"
+  chmod 600 "$CRED_FILE"
+  echo "Credentials encrypted to $CRED_FILE"
+  exit 0
+fi
+
+if [ "${1:-}" != "--force" ] && [ -n "$(find "$STAMP" -mtime -"$MAX_AGE_DAYS" 2>/dev/null)" ]; then
+  echo "Last successful login on $(date -r "$STAMP" +%F), nothing to do"
+  exit 0
+fi
+
+# Under systemd the decrypted credential is in $CREDENTIALS_DIRECTORY, otherwise decrypt it ourselves
+if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "$CREDENTIALS_DIRECTORY/ncore" ]; then
+  creds=$(<"$CREDENTIALS_DIRECTORY/ncore")
+else
+  [ -r "$CRED_FILE" ] || fail "No credentials found, run: ncore-autologin --setup"
+  creds=$(systemd-creds decrypt --user --name=ncore "$CRED_FILE" -) || fail "Could not decrypt $CRED_FILE"
+fi
+user=${creds%%$'\n'*}
+pass=${creds#*$'\n'}
+unset creds
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Password goes through stdin so it never appears in the process list
+page=$(printf '%s' "$pass" | curl -sS --location -A "$UA" \
+  -c "$tmp/cookies" -b "$tmp/cookies" \
+  -o "$tmp/body" -w '%{url_effective}' \
+  --data-urlencode "set_lang=hu" \
+  --data-urlencode "submitted=1" \
+  --data-urlencode "nev=$user" \
+  --data-urlencode "pass@-" \
+  "$URL") || fail "Request to $URL failed"
+unset pass
+
+if [[ "$page" == *login.php* ]] || grep -q 'id="loginform"' "$tmp/body"; then
+  fail "Login failed (wrong credentials, captcha or 2FA required?), ended on $page"
+fi
+
+touch "$STAMP"
+echo "Logged into ncore.pro as $user ($page)"
+notify low "Logged into ncore.pro, next login due in ~$MAX_AGE_DAYS days"

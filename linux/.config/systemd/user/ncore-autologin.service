@@ -1,0 +1,9 @@
+[Unit]
+Description=Log into ncore.pro to keep the account active
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+LoadCredentialEncrypted=ncore:%h/.local/state/ncore-autologin/ncore.cred
+ExecStart=%h/.dotfiles/linux/.local/bin/ncore-autologin

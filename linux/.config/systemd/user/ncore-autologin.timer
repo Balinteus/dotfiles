@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily check whether an ncore.pro login is due
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+Unit=ncore-autologin.service
+
+[Install]
+WantedBy=timers.target
